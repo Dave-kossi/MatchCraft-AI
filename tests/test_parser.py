@@ -6,6 +6,6 @@ from src.parser import lire_portfolio_html
 def test_portfolio_transmis_en_entier_sans_coordonnees():
     texte = normaliser_espaces(lire_portfolio_html("data/portfolio.html"))
     assert len(texte) <= MAX_PORTFOLIO_CHARS, "le portfolio serait tronqué"
-    for attendu in ("VentiRE", "MatchCraft AI", "PINNs", "Licence", "Anglais"):
+    for attendu in ("VentiRE", "MatchCraft AI", "PINNs", "RTE", "50 000 transactions", "Licence", "Anglais"):
         assert attendu in texte
     assert "+33" not in texte and "@gmail" not in texte

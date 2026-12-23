@@ -14,11 +14,11 @@ def lire_cv_pdf(chemin_pdf: str) -> str:
     return texte
 
 
-# Blocs du portfolio sans fait utile au matching : commentaires, démos, liens et
-# coordonnées. Les écarter permet de transmettre TOUS les projets, la formation et
+# Blocs du portfolio sans fait utile au matching : figures, détails de méthode,
+# démos, liens et coordonnées. Les écarter permet de transmettre TOUS les projets, la formation et
 # les langues au LLM, sans lui envoyer le téléphone ni l'e-mail.
 BLOCS_IGNORES = (
-    ".ticker-strip, .rag-qa, .case-impact, .case-usage, .case-links, section.contact"
+    "#accueil, #contact, details.more, figure, .simc, .pl2"
 )
 
 
