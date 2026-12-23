@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from src.agent import analyser_et_rediger
+import src.agent as agent
 from src.github_parser import lire_profil_github
 from src.parser import lire_portfolio_html
 
@@ -24,7 +24,18 @@ OFFRE = {
     ),
 }
 
-resultat = analyser_et_rediger(
+_rediger = agent._rediger_lettre
+
+
+def _rediger_et_afficher(*args, **kwargs):
+    lettre = _rediger(*args, **kwargs)
+    print(f"----- version rédigée -----\n{lettre}\n---------------------------")
+    return lettre
+
+
+agent._rediger_lettre = _rediger_et_afficher
+
+resultat = agent.analyser_et_rediger(
     offre=OFFRE,
     cv_texte="",
     portfolio_texte=lire_portfolio_html("data/portfolio.html"),
@@ -34,5 +45,4 @@ if resultat is None:
     print("Résultat : lettre rejetée par le contrôle qualité (le pipeline fonctionne).")
 else:
     print(f"Résultat : lettre validée, score {resultat['score_adequation']}/100, "
-          f"fidélité {resultat['score_fidelite']}/10, critique {resultat['score_lettre']}/10\n")
-    print(resultat["lettre_motivation"])
+          f"fidélité {resultat['score_fidelite']}/10, critique {resultat['score_lettre']}/10")

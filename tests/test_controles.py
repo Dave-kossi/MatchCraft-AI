@@ -5,6 +5,7 @@ from src.controles import (
     chiffres_sans_source,
     nettoyer_lettre,
     pratiques_sans_preuve,
+    problemes_confirmes,
 )
 
 NOM = "Kossi Noumagno"
@@ -55,3 +56,15 @@ def test_chiffres_exacts_acceptes():
 def test_pratique_absente_du_dossier():
     assert pratiques_sans_preuve("Code couvert par des tests unitaires.", "Python, Streamlit") == ["tests unitaires"]
     assert pratiques_sans_preuve("Déploiement Docker.", "Python, Docker") == []
+
+
+def test_arbitrage_des_alertes_du_verificateur():
+    lettre = "J'ai utilisé LightGBM, Azure Blob Storage et Power BI pour le projet RTE."
+    dossier = "Projet RTE : LightGBM, Streamlit. Autre projet : Power BI. Données Azure Predictive Maintenance."
+    alertes = [
+        {"extrait": "x", "terme": "LightGBM", "type": "absent"},              # faux : présent
+        {"extrait": "x", "terme": "Azure Blob Storage", "type": "absent"},    # vrai
+        {"extrait": "x", "terme": "Power BI", "type": "mauvais_projet"},      # retenu
+        {"extrait": "x", "terme": "Kubernetes", "type": "absent"},            # pas dans la lettre
+    ]
+    assert [p["terme"] for p in problemes_confirmes(alertes, lettre, dossier)] == ["Azure Blob Storage", "Power BI"]

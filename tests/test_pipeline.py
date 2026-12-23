@@ -17,8 +17,9 @@ MATCHING = {
     "correspondances": [{"besoin_id": 0, "niveau_correspondance": "forte", "preuve": "p", "projet": "VentiRE"}],
     "projets_selectionnes": [{"nom": "VentiRE", "besoins_couverts": [0]}],
 }
-FAITS_OK = {"fidelite_factuelle_ok": True, "score_fidelite": 9}
-FAITS_KO = {"fidelite_factuelle_ok": False, "score_fidelite": 3, "faits_non_verifies": ["Docker"]}
+FAITS_OK = {"problemes": []}
+FAITS_KO = {"problemes": [{"extrait": "avec Docker", "terme": "Docker", "type": "absent"}]}
+LETTRE_KO = "Madame, Monsieur, j'ai déployé ce projet avec Docker."
 CRITIQUE_OK = {"score": 8}
 LETTRE_OK = "Madame, Monsieur, voici ma candidature."
 
@@ -65,7 +66,7 @@ def test_fuite_provoque_une_regeneration(llm):
 
 
 def test_fait_invente_deux_fois_rejete(llm):
-    llm(ANALYSE, MATCHING, LETTRE_OK, FAITS_KO, CRITIQUE_OK, LETTRE_OK, FAITS_KO)
+    llm(ANALYSE, MATCHING, LETTRE_KO, FAITS_KO, CRITIQUE_OK, LETTRE_KO, FAITS_KO)
     assert lancer() is None
 
 
