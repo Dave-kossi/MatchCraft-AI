@@ -209,8 +209,6 @@ Les tests simulent le LLM : aucune clé API ni connexion n'est nécessaire.
 **Actives** :
 - JobSpy — LinkedIn, Indeed
 - BNP Paribas (portail carrière, endpoint direct)
-
-**Backlog à compléter** (`src/company_scraper.py` → `SOURCES_A_INTEGRER`) : une vingtaine d'entreprises réparties en Banque (Crédit Agricole, BPCE/Natixis, Crédit Mutuel, La Banque Postale), Assurance (AXA, Allianz France, Generali France, Covéa, MAIF, Groupama), Énergie (TotalEnergies, ENGIE, EDF/Enedis, Veolia, Suez) et Industrie (Renault, Safran, Dassault Systèmes, Alstom, Saint-Gobain, Schneider Electric, Michelin, Air Liquide). Chaque entrée liste l'URL du portail carrière ; l'ajout d'une source active nécessite d'identifier son endpoint JSON interne (F12
 ---
 
 ## Limites connues
