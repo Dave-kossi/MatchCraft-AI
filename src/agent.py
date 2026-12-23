@@ -11,6 +11,7 @@ from src.controles import (
     nettoyer_lettre,
     normaliser_espaces,
     pratiques_sans_preuve,
+    problemes_confirmes,
 )
 
 
@@ -47,6 +48,12 @@ SCORE_REGENERATION_SEUIL = 7
 SCORE_MINIMUM_VALIDATION = 7
 
 MAX_RETRIES_API = 3
+
+# Offre gratuite Groq : 8 000 tokens par minute et par modèle, réponse maximale
+# (max_tokens) comprise. Une requête plus grosse est refusée (erreur 413).
+LIMITE_TOKENS_REQUETE = 7600
+CARACTERES_PAR_TOKEN = 3.8      # mesuré à environ 4,2 sur les prompts du projet : estimation prudente
+REPONSE_MINIMALE = 1200
 RETRY_BASE_DELAY = 2
 
 MAX_OFFRE_CHARS = 6000
@@ -88,6 +95,15 @@ def _json_valide(contenu: str) -> Dict[str, Any]:
         raise ValueError(f"JSON invalide retourné par le modèle : {e}")
 
 
+def _budget_reponse(messages: List[Dict[str, str]], max_tokens: int) -> int:
+    """Réduit la réponse maximale pour que la requête entière tienne dans la limite Groq."""
+    entree = sum(len(m["content"]) for m in messages) / CARACTERES_PAR_TOKEN
+    disponible = int(LIMITE_TOKENS_REQUETE - entree)
+    if disponible < REPONSE_MINIMALE:
+        raise ValueError(f"Requête trop longue pour l'offre Groq gratuite (~{int(entree)} tokens en entrée).")
+    return min(max_tokens, disponible)
+
+
 def _appel_groq(
     messages: List[Dict[str, str]],
     model: str,
@@ -114,7 +130,7 @@ def _appel_groq(
         "messages": messages,
         "model": model,
         "temperature": temperature,
-        "max_tokens": max_tokens,
+        "max_tokens": _budget_reponse(messages, max_tokens),
         "reasoning_effort": reasoning_effort,
         "reasoning_format": "hidden",
     }
@@ -128,6 +144,9 @@ def _appel_groq(
         except Exception as e:
             derniere_erreur = e
             print(f"⚠️ Erreur Groq (tentative {tentative}/{MAX_RETRIES_API}) : {e}")
+            if "json_validate_failed" in str(e):
+                # À température identique, le modèle reproduit le même JSON invalide.
+                kwargs["temperature"] = min(1.0, kwargs["temperature"] + 0.3)
             if tentative < MAX_RETRIES_API:
                 time.sleep(RETRY_BASE_DELAY * tentative)
 
@@ -250,7 +269,7 @@ def _matcher_candidat(
     par leur id, pas leur texte) et les preuves réelles disponibles dans le
     dossier candidat. Cette étape ne rédige PAS la lettre.
     """
-    besoins = json.dumps(analyse_offre.get("besoins", []), ensure_ascii=False, indent=2)
+    besoins = json.dumps(analyse_offre.get("besoins", []), ensure_ascii=False)
 
     prompt = f"""
 Tu es un expert senior en recrutement Data Science / IA.
@@ -439,7 +458,7 @@ def _construire_evidence_pack(analyse_offre: Dict[str, Any], matching: Dict[str,
         "projets_selectionnes": projets,
         "facteur_differenciant": matching.get("facteur_differenciant", ""),
         "points_forts": matching.get("points_forts", []),
-        "gaps": matching.get("gaps", []),
+        "competences_NON_possedees": matching.get("gaps", []),
         "competences_transferables": matching.get("competences_transferables", []),
     }
 
@@ -450,7 +469,7 @@ def _construire_evidence_pack(analyse_offre: Dict[str, Any], matching: Dict[str,
 
 def _rediger_lettre(offre: Dict[str, Any], evidence_pack: Dict[str, Any], retour_critique: Optional[str] = None) -> str:
     """Génère la lettre à partir de l'Evidence Pack. Le modèle n'a pas le droit d'inventer une nouvelle preuve."""
-    evidence = json.dumps(evidence_pack, ensure_ascii=False, indent=2)
+    evidence = json.dumps(evidence_pack, ensure_ascii=False)
     description_offre = _nettoyer_texte(offre.get("description", ""))[:MAX_OFFRE_CHARS]
 
     revision = ""
@@ -461,7 +480,7 @@ RÉVISION OBLIGATOIRE
 La précédente lettre a été critiquée pour :
 {retour_critique}
 
-Corrige précisément ces problèmes. Ne crée aucune nouvelle information.
+Supprime chaque affirmation signalée au lieu de la reformuler. Ne crée aucune nouvelle information.
 """
 
     system_prompt = f"""
@@ -488,11 +507,14 @@ RÈGLES ABSOLUES
 2. N'invente aucune technologie.
 3. N'invente aucune métrique.
 4. N'invente aucune responsabilité exercée par le candidat.
-5. Utilise uniquement les projets présents dans "projets_selectionnes".
+5. Utilise uniquement les projets présents dans "projets_selectionnes", et
+   n'associe à un projet que les technologies listées pour ce projet.
 6. Si une compétence demandée n'a pas de preuve directe, utilise uniquement
    une compétence transférable réellement présente dans "competences_transferables".
 7. Ne prétends jamais que le candidat maîtrise une technologie simplement
    parce qu'elle est demandée dans l'offre.
+   Les éléments de "competences_NON_possedees" n'ont jamais été pratiqués : ne
+   les attribue jamais au candidat. Le plus sûr est de ne pas en parler.
 8. Ne dis jamais "je suis le candidat idéal".
 9. Évite : "je suis convaincu que", "passionné depuis toujours", "dynamique
    et motivé", "atout pour votre équipe", "excellent candidat", "correspond parfaitement".
@@ -596,30 +618,31 @@ LETTRE
 POINTS SIGNALÉS PAR UN CONTRÔLE AUTOMATIQUE
 {points_a_examiner}
 
-Vérifie chaque affirmation sur le candidat : diplôme, technologies, métriques,
-volumes, réalisations, responsabilités.
+Liste UNIQUEMENT les affirmations sur le candidat contredites ou absentes du
+dossier : diplôme, technologie, métrique, volume, réalisation, responsabilité.
+Avant de signaler un point, cherche-le dans les trois parties du dossier.
 
-- Une technologie doit être rattachée au BON projet : la trouver ailleurs dans
-  le dossier ne suffit pas.
-- Un chiffre doit garder son unité et son objet.
-- Une affirmation sur le candidat absente du dossier est non vérifiée.
-- Ne signale pas ce qui décrit l'entreprise ou l'offre, ni ce que le candidat dit
-  vouloir apprendre ou ne pas encore maîtriser.
+Ne signale jamais :
+- ce qui est dans le dossier, même formulé autrement ;
+- ce qui décrit l'entreprise ou l'offre ;
+- les motivations, les projections, ce que le candidat veut apprendre ;
+- ce que la lettre ne dit pas.
 
-Réponds UNIQUEMENT en JSON :
-{{
-  "fidelite_factuelle_ok": true,
-  "faits_non_verifies": [],
-  "score_fidelite": 10,
-  "justification": "..."
-}}
+Pour chaque problème :
+- "extrait" : le passage fautif, recopié mot pour mot depuis la lettre ;
+- "terme" : le nom ou le chiffre précis en cause, le plus court possible ;
+- "type" : "absent" si ce terme n'est nulle part dans le dossier,
+  "mauvais_projet" s'il y est mais pour un autre projet que celui de la lettre.
+
+Réponds UNIQUEMENT en JSON. Liste vide si tout est correct :
+{{"problemes": [{{"extrait": "...", "terme": "...", "type": "absent"}}]}}
 """
 
     response = _appel_groq(
         messages=[
             {
                 "role": "system",
-                "content": "Tu ne dois jamais supposer qu'une affirmation est vraie. Si elle n'est pas démontrée dans le dossier du candidat, elle est non vérifiée.",
+                "content": "Tu vérifies des faits. Tu ne signales que des erreurs réelles, extrait à l'appui.",
             },
             {"role": "user", "content": prompt},
         ],
@@ -627,26 +650,21 @@ Réponds UNIQUEMENT en JSON :
         temperature=0,
         max_tokens=2500,
         json_mode=True,
-        reasoning_effort="low",
+        reasoning_effort="medium",
     )
 
-    resultat = _json_valide(response.choices[0].message.content)
+    signales = _json_valide(response.choices[0].message.content).get("problemes")
+    if not isinstance(signales, list):
+        raise ValueError("problemes doit être une liste JSON.")
 
-    fidelite = resultat.get("fidelite_factuelle_ok")
-    if not isinstance(fidelite, bool):
-        raise ValueError("fidelite_factuelle_ok doit être un booléen JSON.")
-
-    try:
-        score = int(resultat.get("score_fidelite", 0))
-    except (TypeError, ValueError):
-        score = 0
-    score = max(0, min(10, score))
-
+    retenus = problemes_confirmes(signales, lettre, "\n".join(dossier.values()))
+    if len(retenus) < len(signales):
+        print(f"  ⚖️ {len(signales) - len(retenus)} alerte(s) du vérificateur écartée(s) : terme présent dans le dossier.")
     return {
-        "fidelite_factuelle_ok": fidelite,
-        "faits_non_verifies": resultat.get("faits_non_verifies", []),
-        "score_fidelite": score,
-        "justification": str(resultat.get("justification", "")),
+        "fidelite_factuelle_ok": not retenus,
+        "faits_non_verifies": [f"{p['terme']} (« {p['extrait']} »)" for p in retenus],
+        "score_fidelite": max(0, 10 - 2 * len(retenus)),
+        "justification": "",
     }
 
 

@@ -5,7 +5,7 @@ Tout ce qu'une règle simple peut vérifier est vérifié ici, en Python, sans a
 LLM : résultat reproductible, gratuit et testable (voir tests/test_controles.py).
 """
 import re
-from typing import List
+from typing import Any, Dict, List
 
 # "besoin 0", "besoins 5 et 6", "besoin id 3", "missions 13-16", "compétence 11"...
 # mais pas "mission 6 mois".
@@ -116,3 +116,29 @@ def pratiques_sans_preuve(lettre: str, dossier_candidat: str) -> List[str]:
         if re.search(rf"\b(?:{motif})\b", lettre, re.IGNORECASE)
         and not re.search(rf"\b(?:{motif})\b", dossier_candidat, re.IGNORECASE)
     ]
+
+
+def _cle(texte: str) -> str:
+    """Forme comparable : minuscules, sans ponctuation, tirets ni espaces."""
+    return re.sub(r"[\W_]+", "", str(texte).lower())
+
+
+def problemes_confirmes(signales: List[Any], lettre: str, dossier_candidat: str) -> List[Dict[str, str]]:
+    """
+    Arbitre en Python les alertes du vérificateur LLM, qui signale parfois des
+    faits exacts. Une alerte est retenue si le terme est bien dans la lettre et :
+    - type "absent" : s'il est réellement introuvable dans le dossier ;
+    - type "mauvais_projet" : toujours (Python ne sait pas trancher ce cas).
+    """
+    cle_lettre, cle_dossier = _cle(lettre), _cle(dossier_candidat)
+    retenus = []
+    for p in signales:
+        if not isinstance(p, dict):
+            continue
+        terme = _cle(p.get("terme", ""))
+        if not terme or terme not in cle_lettre:
+            continue
+        if p.get("type") != "mauvais_projet" and terme in cle_dossier:
+            continue
+        retenus.append({"terme": str(p.get("terme")), "extrait": str(p.get("extrait", ""))})
+    return retenus

@@ -1,0 +1,27 @@
+name: Essai LLM (offre fictive)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["src/agent.py", "src/controles.py", "scripts/essai_llm.py"]
+
+permissions:
+  contents: read
+
+jobs:
+  essai:
+    # Les secrets ne sont pas transmis aux pull requests venant d'un fork.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: "pip"
+      - run: pip install -r requirements.txt
+      - run: python scripts/essai_llm.py
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

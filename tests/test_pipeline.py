@@ -17,8 +17,9 @@ MATCHING = {
     "correspondances": [{"besoin_id": 0, "niveau_correspondance": "forte", "preuve": "p", "projet": "VentiRE"}],
     "projets_selectionnes": [{"nom": "VentiRE", "besoins_couverts": [0]}],
 }
-FAITS_OK = {"fidelite_factuelle_ok": True, "score_fidelite": 9}
-FAITS_KO = {"fidelite_factuelle_ok": False, "score_fidelite": 3, "faits_non_verifies": ["Docker"]}
+FAITS_OK = {"problemes": []}
+FAITS_KO = {"problemes": [{"extrait": "avec Docker", "terme": "Docker", "type": "absent"}]}
+LETTRE_KO = "Madame, Monsieur, j'ai déployé ce projet avec Docker."
 CRITIQUE_OK = {"score": 8}
 LETTRE_OK = "Madame, Monsieur, voici ma candidature."
 
@@ -65,7 +66,7 @@ def test_fuite_provoque_une_regeneration(llm):
 
 
 def test_fait_invente_deux_fois_rejete(llm):
-    llm(ANALYSE, MATCHING, LETTRE_OK, FAITS_KO, CRITIQUE_OK, LETTRE_OK, FAITS_KO)
+    llm(ANALYSE, MATCHING, LETTRE_KO, FAITS_KO, CRITIQUE_OK, LETTRE_KO, FAITS_KO)
     assert lancer() is None
 
 
@@ -84,3 +85,28 @@ def test_alerte_absence_de_lettre(tmp_path):
     assert jours_sans_lettre(1, etat, t0) == 0
     assert jours_sans_lettre(0, etat, t0 + timedelta(days=5)) == 5
     assert jours_sans_lettre(2, etat, t0 + timedelta(days=6)) == 0
+
+
+def test_requete_toujours_sous_la_limite_groq():
+    messages = [{"role": "user", "content": "x" * 20000}]
+    reponse = agent._budget_reponse(messages, 3000)
+    assert 20000 / agent.CARACTERES_PAR_TOKEN + reponse <= agent.LIMITE_TOKENS_REQUETE
+    assert agent._budget_reponse([{"role": "user", "content": "court"}], 3000) == 3000
+    with pytest.raises(ValueError):
+        agent._budget_reponse([{"role": "user", "content": "x" * 40000}], 3000)
+
+
+def test_json_invalide_relance_avec_une_autre_temperature(monkeypatch):
+    temperatures = []
+
+    def creer(**kwargs):
+        temperatures.append(kwargs["temperature"])
+        if len(temperatures) == 1:
+            raise RuntimeError("json_validate_failed")
+        return "ok"
+
+    monkeypatch.setattr(agent.time, "sleep", lambda _: None)
+    monkeypatch.setattr(agent, "client", SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=creer))))
+    assert agent._appel_groq([{"role": "user", "content": "a"}], "m", 0, 100) == "ok"
+    assert temperatures[1] > temperatures[0]

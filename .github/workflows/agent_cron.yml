@@ -43,6 +43,8 @@ jobs:
           
           if ! git diff --quiet || ! git diff --staged --quiet; then
             git commit -m "🤖 Mise à jour automatique des offres [skip ci]"
+            # main a pu avancer pendant l'exécution : on se recale avant de pousser.
+            git pull --rebase origin "$GITHUB_REF_NAME"
             git push
           else
             echo "Aucun changement à enregistrer."
