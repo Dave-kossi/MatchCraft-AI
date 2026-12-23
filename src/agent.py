@@ -5,6 +5,14 @@ from typing import Any, Dict, List, Optional
 
 from groq import Groq
 
+from src.controles import (
+    anomalies_de_forme,
+    chiffres_sans_source,
+    nettoyer_lettre,
+    normaliser_espaces,
+    pratiques_sans_preuve,
+)
+
 
 # ============================================================
 # CONFIGURATION
@@ -46,36 +54,7 @@ MAX_CV_CHARS = 5000
 MAX_PORTFOLIO_CHARS = 6000
 MAX_GITHUB_CHARS = 6000
 
-# Termes internes au pipeline qui ne doivent JAMAIS apparaître dans une lettre
-# adressée à un recruteur — le modèle sait qu'il manipule un "Evidence Pack",
-# un "score d'adéquation", des "besoins_entreprise"... et peut, par accident,
-# nommer ces artefacts au lieu de simplement s'appuyer dessus. Une instruction
-# de prompt seule ("ne mentionne jamais X") n'est pas fiable à 100% — ce
-# contrôle Python est déterministe et détecte la fuite après coup, quel que
-# soit le prompt utilisé.
-TERMES_META_INTERDITS = [
-    "evidence pack",
-    "besoin_id",
-    "besoins_entreprise",
-    "score_adequation",
-    "score d'adéquation",
-    "niveau_correspondance",
-    "aucune_preuve",
-    "matching candidat",
-    "l'evidence",
-    "projets_selectionnes",
-    "facteur_differenciant",
-]
-
-
-def _fuite_meta_detectee(lettre: str) -> Optional[str]:
-    """Retourne le premier terme interne détecté dans la lettre, ou None si RAS."""
-    lettre_lower = lettre.lower()
-    for terme in TERMES_META_INTERDITS:
-        if terme in lettre_lower:
-            return terme
-    return None
-
+NOM_CANDIDAT = os.getenv("NOM_CANDIDAT", "Kossi Noumagno")
 
 # ============================================================
 # OUTILS GÉNÉRIQUES
@@ -85,6 +64,19 @@ def _nettoyer_texte(texte: Optional[str]) -> str:
     if not texte:
         return ""
     return str(texte).replace("\x00", " ").strip()
+
+
+def _extraits_candidat(cv_texte: str, portfolio_texte: str, github_texte: str) -> Dict[str, str]:
+    """
+    Extraits du dossier candidat transmis au matching ET au vérificateur : les
+    deux étapes travaillent ainsi sur la même source. Les blancs sont réduits
+    avant la coupe, sinon la fin du CV (formation, langues) était perdue.
+    """
+    return {
+        "cv": normaliser_espaces(_nettoyer_texte(cv_texte))[:MAX_CV_CHARS],
+        "portfolio": normaliser_espaces(_nettoyer_texte(portfolio_texte))[:MAX_PORTFOLIO_CHARS],
+        "github": _nettoyer_texte(github_texte)[:MAX_GITHUB_CHARS],
+    }
 
 
 def _json_valide(contenu: str) -> Dict[str, Any]:
@@ -251,19 +243,13 @@ FORMAT :
 
 def _matcher_candidat(
     analyse_offre: Dict[str, Any],
-    cv_texte: str,
-    portfolio_texte: str,
-    github_texte: str,
+    dossier: Dict[str, str],
 ) -> Dict[str, Any]:
     """
     Analyse la correspondance entre les besoins de l'entreprise (identifiés
     par leur id, pas leur texte) et les preuves réelles disponibles dans le
     dossier candidat. Cette étape ne rédige PAS la lettre.
     """
-    cv = _nettoyer_texte(cv_texte)[:MAX_CV_CHARS]
-    portfolio = _nettoyer_texte(portfolio_texte)[:MAX_PORTFOLIO_CHARS]
-    github = _nettoyer_texte(github_texte)[:MAX_GITHUB_CHARS]
-
     besoins = json.dumps(analyse_offre.get("besoins", []), ensure_ascii=False, indent=2)
 
     prompt = f"""
@@ -289,13 +275,13 @@ DOSSIER CANDIDAT
 ================
 
 [CV]
-{cv}
+{dossier["cv"]}
 
 [PORTFOLIO]
-{portfolio}
+{dossier["portfolio"]}
 
 [GITHUB]
-{github}
+{dossier["github"]}
 
 RÈGLES ABSOLUES
 
@@ -416,19 +402,41 @@ def _calculer_score_adequation(analyse_offre: Dict[str, Any], matching: Dict[str
 
 def _construire_evidence_pack(analyse_offre: Dict[str, Any], matching: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Contexte minimal et déjà vérifié que le rédacteur est autorisé à utiliser.
-    Le rédacteur ne reçoit jamais le CV/portfolio/GitHub bruts — seulement
-    ce qui a déjà été validé à l'étape de matching. C'est le vrai garde-fou
-    anti-hallucination : structurel, pas juste une instruction de prompt.
+    Contexte transmis au rédacteur, qui ne reçoit jamais le CV/portfolio/GitHub bruts.
+
+    Les identifiants numériques des besoins n'en font PAS partie : ils servent
+    uniquement au calcul du score. Transmis au rédacteur, ils finissaient dans
+    les lettres (« besoin 0 », « missions 13-16 »).
+
+    Ce pack est produit par un LLM : il n'est pas une preuve. C'est pourquoi
+    _verifier_faits compare la lettre au dossier d'origine, pas à ce résumé.
     """
+    besoins = analyse_offre.get("besoins", [])
+    texte_par_id = {b.get("id"): b.get("texte", "") for b in besoins}
+
+    correspondances = [
+        {
+            "besoin": texte_par_id[c.get("besoin_id")],
+            "niveau": c.get("niveau_correspondance", ""),
+            "preuve": c.get("preuve", ""),
+            "projet": c.get("projet", ""),
+        }
+        for c in matching.get("correspondances", [])
+        if c.get("besoin_id") in texte_par_id
+    ]
+    projets = [
+        {cle: valeur for cle, valeur in p.items() if cle != "besoins_couverts"}
+        for p in matching.get("projets_selectionnes", [])
+    ]
+
     return {
         "entreprise": analyse_offre.get("entreprise", ""),
         "poste": analyse_offre.get("poste", ""),
         "enjeu_principal": analyse_offre.get("enjeu_principal", ""),
-        "besoins": analyse_offre.get("besoins", []),
+        "besoins": [b.get("texte", "") for b in besoins],
         "mots_cles_metier": analyse_offre.get("mots_cles_metier", []),
-        "correspondances": matching.get("correspondances", []),
-        "projets_selectionnes": matching.get("projets_selectionnes", []),
+        "correspondances": correspondances,
+        "projets_selectionnes": projets,
         "facteur_differenciant": matching.get("facteur_differenciant", ""),
         "points_forts": matching.get("points_forts", []),
         "gaps": matching.get("gaps", []),
@@ -471,7 +479,7 @@ ci-dessous, jamais via des superlatifs.
 ENTREPRISE : {offre.get("company", "")}
 POSTE : {offre.get("title", "")}
 
-FAITS VÉRIFIÉS AUTORISÉS (usage interne — ne jamais nommer cette source dans le texte) :
+FAITS AUTORISÉS (usage interne — ne jamais nommer cette source dans le texte) :
 {evidence}
 
 RÈGLES ABSOLUES
@@ -512,6 +520,8 @@ STRUCTURE
 
 FORMAT
 Texte brut uniquement. Pas de JSON. Pas de Markdown. Pas de titre "Lettre de motivation".
+Ne numérote jamais les besoins ou missions de l'offre. Signe « {NOM_CANDIDAT} »,
+sans champ à remplir entre crochets.
 
 LONGUEUR
 Environ 350 à 500 mots.
@@ -542,35 +552,59 @@ Rédige maintenant la lettre.
     if not lettre:
         raise ValueError("Le modèle n'a retourné aucune lettre.")
 
-    return lettre.strip()
+    return nettoyer_lettre(lettre, NOM_CANDIDAT)
 
 
 # ============================================================
 # 6. CONTRÔLE FACTUEL
 # ============================================================
 
-def _verifier_faits(lettre: str, evidence_pack: Dict[str, Any]) -> Dict[str, Any]:
-    """Vérifie que la lettre ne contient aucun fait absent de l'Evidence Pack."""
-    evidence = json.dumps(evidence_pack, ensure_ascii=False, indent=2)
+def _verifier_faits(
+    lettre: str,
+    dossier: Dict[str, str],
+    offre: Dict[str, Any],
+    alertes: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """
+    Compare la lettre au dossier candidat D'ORIGINE (CV, portfolio, GitHub).
+    `alertes` : points repérés par les contrôles Python, à examiner en priorité.
+    """
+    points_a_examiner = "\n".join(f"- {a}" for a in alertes or []) or "- aucun"
 
     prompt = f"""
 Tu es un fact-checker extrêmement strict.
 
-Compare la lettre avec l'Evidence Pack.
+Compare la lettre avec le dossier d'origine du candidat.
 
-EVIDENCE PACK
-=============
-{evidence}
+DOSSIER CANDIDAT
+================
+[CV]
+{dossier["cv"]}
+
+[PORTFOLIO]
+{dossier["portfolio"]}
+
+[GITHUB]
+{dossier["github"]}
+
+OFFRE VISÉE : {offre.get("title", "")} chez {offre.get("company", "")}
 
 LETTRE
 ======
 {lettre}
 
-Vérifie : technologies citées, projets cités, métriques citées, expériences
-citées, réalisations, responsabilités, toute affirmation factuelle.
+POINTS SIGNALÉS PAR UN CONTRÔLE AUTOMATIQUE
+{points_a_examiner}
 
-Une information non explicitement soutenue par l'Evidence Pack doit être
-considérée comme non vérifiée.
+Vérifie chaque affirmation sur le candidat : diplôme, technologies, métriques,
+volumes, réalisations, responsabilités.
+
+- Une technologie doit être rattachée au BON projet : la trouver ailleurs dans
+  le dossier ne suffit pas.
+- Un chiffre doit garder son unité et son objet.
+- Une affirmation sur le candidat absente du dossier est non vérifiée.
+- Ne signale pas ce qui décrit l'entreprise ou l'offre, ni ce que le candidat dit
+  vouloir apprendre ou ne pas encore maîtriser.
 
 Réponds UNIQUEMENT en JSON :
 {{
@@ -585,7 +619,7 @@ Réponds UNIQUEMENT en JSON :
         messages=[
             {
                 "role": "system",
-                "content": "Tu ne dois jamais supposer qu'une affirmation est vraie. Si elle n'est pas démontrée dans l'Evidence Pack, elle est non vérifiée.",
+                "content": "Tu ne dois jamais supposer qu'une affirmation est vraie. Si elle n'est pas démontrée dans le dossier du candidat, elle est non vérifiée.",
             },
             {"role": "user", "content": prompt},
         ],
@@ -622,7 +656,12 @@ Réponds UNIQUEMENT en JSON :
 
 def _critiquer_lettre(lettre: str, offre: Dict[str, Any], evidence_pack: Dict[str, Any]) -> Dict[str, Any]:
     """Critique la qualité : personnalisation, adéquation, clarté, différenciation, style."""
-    evidence = json.dumps(evidence_pack, ensure_ascii=False, indent=2)
+    # Le vérificateur juge les faits ; la critique n'a besoin que des attentes et des
+    # projets. Ce contexte réduit compense en partie le dossier transmis au vérificateur.
+    evidence = json.dumps(
+        {cle: evidence_pack.get(cle) for cle in ("enjeu_principal", "besoins", "projets_selectionnes")},
+        ensure_ascii=False,
+    )
 
     prompt = f"""
 Tu es un recruteur senior spécialisé en Data Science et IA.
@@ -631,7 +670,7 @@ OFFRE :
 Entreprise : {offre.get("company")}
 Poste : {offre.get("title")}
 
-EVIDENCE PACK :
+ATTENTES ET PROJETS :
 {evidence}
 
 LETTRE :
@@ -695,6 +734,40 @@ Réponds UNIQUEMENT en JSON :
 
 
 # ============================================================
+# CONTRÔLE COMPLET D'UNE LETTRE (Python d'abord, LLM ensuite)
+# ============================================================
+
+def _controler(lettre: str, dossier: Dict[str, str], offre: Dict[str, Any]) -> Dict[str, Any]:
+    """Applique les contrôles Python puis le vérificateur LLM à une version de la lettre."""
+    dossier_complet = "\n".join(dossier.values())
+    texte_offre = f"{offre.get('title', '')} {offre.get('description', '')}"
+
+    forme = anomalies_de_forme(lettre)
+    chiffres = chiffres_sans_source(lettre, dossier_complet, texte_offre)
+    alertes = [
+        f"« {p} » n'apparaît pas dans le dossier : le candidat prétend-il l'avoir pratiqué ?"
+        for p in pratiques_sans_preuve(lettre, dossier_complet)
+    ]
+    return {
+        "forme": forme,
+        "chiffres": chiffres,
+        "verification": _verifier_faits(lettre, dossier, offre, alertes),
+    }
+
+
+def _motifs_de_rejet(controle: Dict[str, Any]) -> List[str]:
+    """Liste vide = lettre acceptable sur la forme et sur les faits."""
+    motifs = [f"À supprimer : {a}" for a in controle["forme"]]
+    motifs += [f"Chiffre absent du dossier et de l'offre : {c}" for c in controle["chiffres"]]
+
+    verification = controle["verification"]
+    if not verification["fidelite_factuelle_ok"] or verification["score_fidelite"] < SCORE_MINIMUM_VALIDATION:
+        faits = json.dumps(verification["faits_non_verifies"], ensure_ascii=False)
+        motifs.append(f"Faits non vérifiés : {faits}. {verification['justification']}")
+    return motifs
+
+
+# ============================================================
 # 8. PIPELINE PRINCIPAL
 # ============================================================
 
@@ -706,17 +779,20 @@ def analyser_et_rediger(
 ) -> Optional[Dict[str, Any]]:
     """
     Pipeline MatchCraft AI :
-    OFFRE → ANALYSE → MATCHING (par besoin_id) → SCORE PYTHON → EVIDENCE PACK
-          → REDACTION → FACT CHECK → CRITIQUE → REGENERATION éventuelle → RESULTAT
+    OFFRE → ANALYSE → MATCHING (par besoin_id) → SCORE PYTHON → REDACTION
+          → CONTROLES PYTHON → FACT CHECK (sur le dossier d'origine) → CRITIQUE
+          → REGENERATION éventuelle (une seule, puis mêmes contrôles) → RESULTAT
     """
     try:
         print(f"🔍 MatchCraft AI — {offre.get('title')} chez {offre.get('company')}")
+
+        dossier = _extraits_candidat(cv_texte, portfolio_texte, github_texte)
 
         print("  1️⃣ Analyse de l'offre...")
         analyse_offre = _analyser_offre(offre)
 
         print("  2️⃣ Matching candidat/offre...")
-        matching = _matcher_candidat(analyse_offre, cv_texte, portfolio_texte, github_texte)
+        matching = _matcher_candidat(analyse_offre, dossier)
 
         score_adequation = _calculer_score_adequation(analyse_offre, matching)
         print(f"  📊 Score d'adéquation : {score_adequation}/100")
@@ -726,77 +802,31 @@ def analyser_et_rediger(
         print("  3️⃣ Rédaction de la lettre...")
         lettre = _rediger_lettre(offre, evidence_pack)
 
-        terme_fuite = _fuite_meta_detectee(lettre)
-        if terme_fuite:
-            print(f"  ⚠️ Fuite de terminologie interne détectée ('{terme_fuite}') — régénération immédiate.")
-            lettre = _rediger_lettre(
-                offre,
-                evidence_pack,
-                retour_critique=(
-                    f"La lettre mentionne littéralement le terme interne '{terme_fuite}', qui est un "
-                    "artefact du processus d'analyse et ne doit JAMAIS apparaître dans le texte visible "
-                    "par le recruteur. Réécris sans jamais nommer d'éléments du processus d'analyse "
-                    "(Evidence Pack, scores, ids de besoins...) — appuie-toi dessus sans les citer."
-                ),
-            )
-            terme_fuite_2 = _fuite_meta_detectee(lettre)
-            if terme_fuite_2:
-                print(f"  🚫 Fuite persistante après régénération ('{terme_fuite_2}') — offre écartée par prudence.")
-                return None
-
-        print("  4️⃣ Vérification factuelle...")
-        verification = _verifier_faits(lettre, evidence_pack)
+        print("  4️⃣ Contrôles automatiques et vérification factuelle...")
+        controle = _controler(lettre, dossier, offre)
 
         print("  5️⃣ Critique qualitative...")
         critique = _critiquer_lettre(lettre, offre, evidence_pack)
 
-        besoin_regeneration = (
-            verification["score_fidelite"] < SCORE_MINIMUM_VALIDATION
-            or not verification["fidelite_factuelle_ok"]
-            or critique["score"] < SCORE_REGENERATION_SEUIL
-        )
+        motifs = _motifs_de_rejet(controle)
+        if critique["score"] < SCORE_REGENERATION_SEUIL:
+            motifs.append(critique["justification"])
+            motifs.extend(str(p) for p in critique["points_a_corriger"])
 
-        if besoin_regeneration:
-            print("  ⚠️ Lettre nécessitant une correction.")
+        if motifs:
+            print("  🔄 Lettre à corriger — régénération...")
+            lettre = _rediger_lettre(offre, evidence_pack, retour_critique="- " + "\n- ".join(motifs))
 
-            motifs = []
-            if not verification["fidelite_factuelle_ok"]:
-                motifs.append("FAITS NON VÉRIFIÉS : " + json.dumps(verification.get("faits_non_verifies", []), ensure_ascii=False))
-            if verification.get("justification"):
-                motifs.append(verification["justification"])
-            if critique.get("justification"):
-                motifs.append(critique["justification"])
-            if critique.get("points_a_corriger"):
-                motifs.extend(critique["points_a_corriger"])
-
-            motif_revision = "\n- ".join(motifs)
-
-            print("  🔄 Régénération...")
-            lettre = _rediger_lettre(offre, evidence_pack, retour_critique=motif_revision)
-
-            # Second contrôle factuel obligatoire — le contenu a changé, on ne
-            # peut pas réutiliser l'ancien verdict.
-            verification = _verifier_faits(lettre, evidence_pack)
-
-            if not verification["fidelite_factuelle_ok"]:
-                print("  🚫 Hallucination persistante après régénération.")
+            # Le contenu a changé : aucun ancien verdict n'est réutilisé.
+            controle = _controler(lettre, dossier, offre)
+            motifs = _motifs_de_rejet(controle)
+            if motifs:
+                print(f"  🚫 Lettre rejetée après régénération : {' | '.join(motifs)}")
                 return None
 
-            # La critique qualitative est re-jouée aussi, car le contenu a pu
-            # changer significativement (une lettre corrigée pour un problème
-            # factuel n'a pas nécessairement le même score de différenciation
-            # ou de style que l'originale) — réutiliser l'ancien score serait
-            # source d'incohérence entre le score affiché et la lettre livrée.
             critique = _critiquer_lettre(lettre, offre, evidence_pack)
 
-        if not verification["fidelite_factuelle_ok"]:
-            print("  🚫 Lettre rejetée : contrôle factuel négatif.")
-            return None
-
-        if verification["score_fidelite"] < SCORE_MINIMUM_VALIDATION:
-            print("  🚫 Lettre rejetée : fidélité insuffisante.")
-            return None
-
+        verification = controle["verification"]
         nb_mots = len(lettre.split())
         print(f"  ✅ Lettre validée ({nb_mots} mots)")
 

@@ -11,7 +11,9 @@ from src.company_scraper import MOTS_CLES_PAR_DEFAUT, collecter_offres_grands_gr
 from src.github_parser import lire_profil_github
 from src.historique import (
     JOURS_RETENTION_MAX,
+    JOURS_SANS_LETTRE_MAX,
     charger_historique,
+    jours_sans_lettre,
     purger_historique,
     sauvegarder_historique,
 )
@@ -118,6 +120,18 @@ def tout_rassembler() -> pd.DataFrame:
     return pd.DataFrame(offres_filtrees)
 
 
+def alerter_si_production_arretee(nb_nouvelles: int):
+    """
+    Met le run en ROUGE si aucune lettre n'est sortie depuis trop longtemps, quelle
+    qu'en soit la cause (modèle retiré, sources bloquées, filtre trop strict...).
+    Surveiller les erreurs ne suffit pas : en 2026, le pipeline a tourné six
+    semaines « au vert » sans rien produire.
+    """
+    jours = jours_sans_lettre(nb_nouvelles)
+    if jours > JOURS_SANS_LETTRE_MAX:
+        raise SystemExit(f"❌ Aucune lettre produite depuis {jours} jours — voir les logs.")
+
+
 # ==========================================
 # WORKFLOW PRINCIPAL DU MATCHCRAFT AGENT
 # ==========================================
@@ -142,12 +156,14 @@ def execution_job():
         print("❌ Aucune nouvelle opportunité qualifiée lors de ce scan.")
         sauvegarder_historique(historique)
         print("🏁 [MatchCraft AI] Fin du cycle.")
+        alerter_si_production_arretee(0)
         return
 
     print(f"⚡ {len(offres)} offres prêtes pour évaluation agentique...\n")
 
     nb_echecs_techniques = 0
     nb_analysees_total = 0
+    nb_nouvelles = 0
 
     for _, row in offres.iterrows():
         job_id = str(row.get("job_url", "")).strip()
@@ -217,6 +233,7 @@ def execution_job():
             }
             historique.append(resultat)
             ids_connus.add(job_id)
+            nb_nouvelles += 1
             print(f"   └─  QUALIFIÉE ! (Score MatchCraft : {score}%)")
         else:
             # Ici, analyse est soit None (rejet qualité explicite : hallucination
@@ -239,6 +256,7 @@ def execution_job():
     # Run en ROUGE si le LLM est en panne (ex. modèle retiré) : plus de panne silencieuse.
     if nb_analysees_total and nb_echecs_techniques == nb_analysees_total:
         raise SystemExit("❌ Tous les appels LLM ont échoué (modèle retiré, clé invalide ou quota) — voir les logs.")
+    alerter_si_production_arretee(nb_nouvelles)
 
 
 if __name__ == "__main__":
