@@ -29,7 +29,7 @@ SEUIL_SCORE_MIN = 70
 # On plafonne donc le nombre de NOUVELLES offres analysées par passage (2 passages/jour).
 MAX_OFFRES_PAR_RUN = 8
 
-CHEMIN_CV = "data/CV_Data_Sc&IA.pdf"
+CHEMIN_CV = "data/cv.pdf"  # facultatif, ignoré par git (données personnelles)
 CHEMIN_PORTFOLIO = "data/portfolio.html"
 CHEMIN_REJETS = "data/offres_rejetees.json"
 
@@ -139,10 +139,10 @@ def execution_job():
     print(f"\n🚀 [MatchCraft AI] Démarrage de l'agent pour {GITHUB_USERNAME}...")
 
     cv_texte = lire_cv_pdf(CHEMIN_CV) if os.path.exists(CHEMIN_CV) else ""
-    if len(cv_texte.strip()) < 200:
-        # Sans CV exploitable, le matching et le fact-check sont faussés : on arrête.
-        raise SystemExit(f"❌ CV introuvable ou vide ({CHEMIN_CV}) — arrêt de l'agent.")
     portfolio_texte = lire_portfolio_html(CHEMIN_PORTFOLIO) if os.path.exists(CHEMIN_PORTFOLIO) else ""
+    if len(cv_texte.strip()) + len(portfolio_texte.strip()) < 200:
+        # Sans dossier exploitable, le matching et le fact-check sont faussés : on arrête.
+        raise SystemExit("❌ Ni CV ni portfolio exploitable dans data/ — arrêt de l'agent.")
     github_texte = lire_profil_github(GITHUB_USERNAME)
 
     # Purge initiale de la base locale

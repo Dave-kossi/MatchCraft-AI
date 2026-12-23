@@ -51,7 +51,7 @@ RETRY_BASE_DELAY = 2
 
 MAX_OFFRE_CHARS = 6000
 MAX_CV_CHARS = 5000
-MAX_PORTFOLIO_CHARS = 6000
+MAX_PORTFOLIO_CHARS = 10000
 MAX_GITHUB_CHARS = 6000
 
 NOM_CANDIDAT = os.getenv("NOM_CANDIDAT", "Kossi Noumagno")
@@ -73,7 +73,7 @@ def _extraits_candidat(cv_texte: str, portfolio_texte: str, github_texte: str) -
     avant la coupe, sinon la fin du CV (formation, langues) était perdue.
     """
     return {
-        "cv": normaliser_espaces(_nettoyer_texte(cv_texte))[:MAX_CV_CHARS],
+        "cv": normaliser_espaces(_nettoyer_texte(cv_texte))[:MAX_CV_CHARS] or "(non fourni)",
         "portfolio": normaliser_espaces(_nettoyer_texte(portfolio_texte))[:MAX_PORTFOLIO_CHARS],
         "github": _nettoyer_texte(github_texte)[:MAX_GITHUB_CHARS],
     }

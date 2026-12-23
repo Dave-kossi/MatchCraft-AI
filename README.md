@@ -52,7 +52,7 @@ MatchCraft-AI/
 │   ├── agent_cron.yml          # Automatisation (cron GitHub Actions)
 │   └── tests.yml               # Tests à chaque push et pull request
 ├── data/
-│   ├── <votre CV>.pdf          # CV du candidat (chemin : CHEMIN_CV dans main.py)
+│   ├── cv.pdf                  # CV du candidat (facultatif, ignoré par git)
 │   ├── portfolio.html          # Portfolio du candidat (à fournir)
 │   ├── historique.json         # Offres qualifiées (généré)
 │   ├── etat.json               # Date de la dernière lettre produite (généré)
@@ -149,8 +149,8 @@ GITHUB_TOKEN=ton_token_ici
 ### 3. Documents du candidat
 
 Placer dans `data/` :
-- le CV au format PDF texte (pas une image scannée), puis indiquer son chemin dans `CHEMIN_CV` (`main.py`)
-- `portfolio.html` — export HTML du portfolio
+- `portfolio.html` — export HTML du portfolio : source principale. Les blocs listés dans `BLOCS_IGNORES` (`src/parser.py`) ne sont pas transmis au LLM ; à adapter à votre page
+- `cv.pdf` — facultatif, PDF texte (pas une image scannée). Il est ignoré par git : il sert en local, pas dans les exécutions GitHub Actions
 
 ### 4. Identité
 
@@ -225,7 +225,7 @@ Les tests simulent le LLM : aucune clé API ni connexion n'est nécessaire.
 
 ## Limites connues
 
-- **Données publiques** : sur un dépôt public, le CV, le portfolio et les lettres générées (`data/`) sont visibles par tous, y compris dans l'historique git. Pour un usage personnel, préférer un dépôt privé.
+- **Données publiques** : sur un dépôt public, le portfolio et les lettres générées (`data/`) sont visibles par tous, y compris dans l'historique git. Pour un usage personnel, préférer un dépôt privé.
 - **Quota Groq gratuit** : 8 nouvelles offres au maximum par exécution.
 
 - Plusieurs sources utilisent des endpoints internes non documentés officiellement (portails carrière des grands groupes) : ils peuvent changer sans préavis et casser la collecte pour cette source spécifiquement.
