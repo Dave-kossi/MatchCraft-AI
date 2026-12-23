@@ -84,3 +84,28 @@ def test_alerte_absence_de_lettre(tmp_path):
     assert jours_sans_lettre(1, etat, t0) == 0
     assert jours_sans_lettre(0, etat, t0 + timedelta(days=5)) == 5
     assert jours_sans_lettre(2, etat, t0 + timedelta(days=6)) == 0
+
+
+def test_requete_toujours_sous_la_limite_groq():
+    messages = [{"role": "user", "content": "x" * 20000}]
+    reponse = agent._budget_reponse(messages, 3000)
+    assert 20000 / agent.CARACTERES_PAR_TOKEN + reponse <= agent.LIMITE_TOKENS_REQUETE
+    assert agent._budget_reponse([{"role": "user", "content": "court"}], 3000) == 3000
+    with pytest.raises(ValueError):
+        agent._budget_reponse([{"role": "user", "content": "x" * 40000}], 3000)
+
+
+def test_json_invalide_relance_avec_une_autre_temperature(monkeypatch):
+    temperatures = []
+
+    def creer(**kwargs):
+        temperatures.append(kwargs["temperature"])
+        if len(temperatures) == 1:
+            raise RuntimeError("json_validate_failed")
+        return "ok"
+
+    monkeypatch.setattr(agent.time, "sleep", lambda _: None)
+    monkeypatch.setattr(agent, "client", SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=creer))))
+    assert agent._appel_groq([{"role": "user", "content": "a"}], "m", 0, 100) == "ok"
+    assert temperatures[1] > temperatures[0]

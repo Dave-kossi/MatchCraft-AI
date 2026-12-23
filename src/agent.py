@@ -47,6 +47,12 @@ SCORE_REGENERATION_SEUIL = 7
 SCORE_MINIMUM_VALIDATION = 7
 
 MAX_RETRIES_API = 3
+
+# Offre gratuite Groq : 8 000 tokens par minute et par modèle, réponse maximale
+# (max_tokens) comprise. Une requête plus grosse est refusée (erreur 413).
+LIMITE_TOKENS_REQUETE = 7600
+CARACTERES_PAR_TOKEN = 3.8      # mesuré à environ 4,2 sur les prompts du projet : estimation prudente
+REPONSE_MINIMALE = 1200
 RETRY_BASE_DELAY = 2
 
 MAX_OFFRE_CHARS = 6000
@@ -88,6 +94,15 @@ def _json_valide(contenu: str) -> Dict[str, Any]:
         raise ValueError(f"JSON invalide retourné par le modèle : {e}")
 
 
+def _budget_reponse(messages: List[Dict[str, str]], max_tokens: int) -> int:
+    """Réduit la réponse maximale pour que la requête entière tienne dans la limite Groq."""
+    entree = sum(len(m["content"]) for m in messages) / CARACTERES_PAR_TOKEN
+    disponible = int(LIMITE_TOKENS_REQUETE - entree)
+    if disponible < REPONSE_MINIMALE:
+        raise ValueError(f"Requête trop longue pour l'offre Groq gratuite (~{int(entree)} tokens en entrée).")
+    return min(max_tokens, disponible)
+
+
 def _appel_groq(
     messages: List[Dict[str, str]],
     model: str,
@@ -114,7 +129,7 @@ def _appel_groq(
         "messages": messages,
         "model": model,
         "temperature": temperature,
-        "max_tokens": max_tokens,
+        "max_tokens": _budget_reponse(messages, max_tokens),
         "reasoning_effort": reasoning_effort,
         "reasoning_format": "hidden",
     }
@@ -128,6 +143,9 @@ def _appel_groq(
         except Exception as e:
             derniere_erreur = e
             print(f"⚠️ Erreur Groq (tentative {tentative}/{MAX_RETRIES_API}) : {e}")
+            if "json_validate_failed" in str(e):
+                # À température identique, le modèle reproduit le même JSON invalide.
+                kwargs["temperature"] = min(1.0, kwargs["temperature"] + 0.3)
             if tentative < MAX_RETRIES_API:
                 time.sleep(RETRY_BASE_DELAY * tentative)
 
@@ -250,7 +268,7 @@ def _matcher_candidat(
     par leur id, pas leur texte) et les preuves réelles disponibles dans le
     dossier candidat. Cette étape ne rédige PAS la lettre.
     """
-    besoins = json.dumps(analyse_offre.get("besoins", []), ensure_ascii=False, indent=2)
+    besoins = json.dumps(analyse_offre.get("besoins", []), ensure_ascii=False)
 
     prompt = f"""
 Tu es un expert senior en recrutement Data Science / IA.
@@ -450,7 +468,7 @@ def _construire_evidence_pack(analyse_offre: Dict[str, Any], matching: Dict[str,
 
 def _rediger_lettre(offre: Dict[str, Any], evidence_pack: Dict[str, Any], retour_critique: Optional[str] = None) -> str:
     """Génère la lettre à partir de l'Evidence Pack. Le modèle n'a pas le droit d'inventer une nouvelle preuve."""
-    evidence = json.dumps(evidence_pack, ensure_ascii=False, indent=2)
+    evidence = json.dumps(evidence_pack, ensure_ascii=False)
     description_offre = _nettoyer_texte(offre.get("description", ""))[:MAX_OFFRE_CHARS]
 
     revision = ""
