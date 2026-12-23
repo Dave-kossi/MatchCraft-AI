@@ -4,6 +4,8 @@ import os
 
 HISTORIQUE_FILE = "data/historique.json"
 JOURS_RETENTION_MAX = 2
+ETAT_FILE = "data/etat.json"
+JOURS_SANS_LETTRE_MAX = 4
 
 
 def charger_historique(chemin: str = HISTORIQUE_FILE) -> list:
@@ -71,3 +73,27 @@ def supprimer_offre_par_id(offre_id: str, chemin: str = HISTORIQUE_FILE) -> list
     nouvel_historique = [o for o in historique if o.get("id") != offre_id]
     sauvegarder_historique(nouvel_historique, chemin)
     return nouvel_historique
+
+
+def jours_sans_lettre(nb_nouvelles: int, chemin: str = ETAT_FILE, maintenant: datetime = None) -> int:
+    """
+    Mémorise la date de la dernière lettre produite et retourne le nombre de
+    jours écoulés depuis. L'historique ne suffit pas : il est purgé après
+    JOURS_RETENTION_MAX jours.
+    """
+    maintenant = maintenant or datetime.now()
+    derniere = None
+    if os.path.exists(chemin):
+        try:
+            with open(chemin, "r", encoding="utf-8") as f:
+                derniere = datetime.fromisoformat(json.load(f)["derniere_lettre"])
+        except (ValueError, KeyError, TypeError) as e:
+            print(f"⚠️ État illisible, compteur réinitialisé : {e}")
+
+    if nb_nouvelles > 0 or derniere is None:
+        derniere = maintenant
+        os.makedirs(os.path.dirname(chemin) or ".", exist_ok=True)
+        with open(chemin, "w", encoding="utf-8") as f:
+            json.dump({"derniere_lettre": derniere.isoformat()}, f, indent=2)
+
+    return (maintenant - derniere).days

@@ -34,10 +34,12 @@ jobs:
         run: python main.py
 
       - name: Commit et push des résultats
+        if: ${{ !cancelled() }}   # même si le run est en alerte, les résultats sont conservés
         run: |
           git config user.name "MatchCraft Bot"
           git config user.email "bot@matchcraft.local"
           git add data/historique.json data/offres_rejetees.json
+          if [ -f data/etat.json ]; then git add data/etat.json; fi
           
           if ! git diff --quiet || ! git diff --staged --quiet; then
             git commit -m "🤖 Mise à jour automatique des offres [skip ci]"

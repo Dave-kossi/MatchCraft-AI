@@ -1,6 +1,6 @@
 # MatchCraft AI
 
-**Un pipeline LLM qui scanne en continu les offres de stage et d'alternance en France (Data Science, Analytics, ML, LLM, AI Engineering) et rédige, pour chaque offre pertinente, une lettre de motivation personnalisée — ancrée dans des preuves réelles, jamais générique.**
+**Un pipeline LLM qui scanne en continu les offres de stage et d'alternance en France (Data Science, Analytics, ML, LLM, AI Engineering) et rédige, pour chaque offre pertinente, un brouillon de lettre de motivation personnalisé, contrôlé par rapport au dossier réel du candidat.**
 
 Développé par [Kossi Noumagno](https://www.linkedin.com/in/kossi-noumagno), étudiant en Master 2 Ingénierie Mathématique & Data Science à l'Université de Haute-Alsace.
 
@@ -10,7 +10,7 @@ Développé par [Kossi Noumagno](https://www.linkedin.com/in/kossi-noumagno), é
 
 Chercher un stage ou une alternance, c'est répéter la même corvée des dizaines de fois : parcourir plusieurs jobboards, ouvrir chaque offre, évaluer si elle correspond à son profil, puis réécrire une lettre de motivation adaptée à chaque entreprise. C'est long, répétitif, et le résultat est souvent une lettre plus générique que ce qu'on voudrait.
 
-MatchCraft AI automatise cette chaîne de bout en bout : veille multi-sources, filtrage par pertinence, puis rédaction d'une lettre construite à partir de preuves vérifiables (CV, portfolio, projets GitHub) — jamais un projet inventé, jamais une compétence non étayée.
+MatchCraft AI automatise cette chaîne de bout en bout : veille multi-sources, filtrage par pertinence, puis rédaction d'une lettre à partir du CV, du portfolio et des projets GitHub. Chaque lettre passe des contrôles automatiques, mais **reste un brouillon à relire avant envoi** : aucun contrôle ne garantit l'absence totale d'erreur (voir [Contrôle qualité](#contrôle-qualité)).
 
 ---
 
@@ -18,11 +18,13 @@ MatchCraft AI automatise cette chaîne de bout en bout : veille multi-sources, f
 
 - [Ce que fait le projet](#ce-que-fait-le-projet)
 - [Architecture](#architecture)
+- [Contrôle qualité](#contrôle-qualité)
 - [Stack technique](#stack-technique)
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [Utilisation](#utilisation)
 - [Automatisation](#automatisation)
+- [Tests](#tests)
 - [Sources de données](#sources-de-données)
 - [Limites connues](#limites-connues)
 - [Roadmap & contribution](#roadmap--contribution)
@@ -32,13 +34,13 @@ MatchCraft AI automatise cette chaîne de bout en bout : veille multi-sources, f
 
 ## Ce que fait le projet
 
-1. **Collecte** des offres de stage et d'alternance sur plusieurs sources (jobboards agrégés + portails carrière de grands groupes), filtrées sur les domaines Data Science, Analytics, Machine Learning, LLM et AI Engineering.
+1. **Collecte** des offres de stage et d'alternance sur LinkedIn et Indeed, plus le portail carrière de BNP Paribas, filtrées sur les domaines Data Science, Analytics, Machine Learning, LLM et AI Engineering.
 2. **Pré-filtrage strict** : une offre n'est retenue que si elle correspond à la fois à un type de contrat ciblé (stage/alternance) et à un domaine technique ciblé, avec un matching par mots entiers pour éviter les faux positifs (ex : "ML" ne doit pas matcher dans "HTML").
-3. **Matching intelligent** : pour chaque offre retenue, un LLM identifie l'enjeu métier réel de l'entreprise et sélectionne, parmi les projets du candidat, les deux plus pertinents à mettre en avant.
-4. **Rédaction sur mesure** : génération d'une lettre de motivation complète, structurée, avec preuves techniques chiffrées — jamais de formule générique ("passionné depuis toujours", "candidat idéal"...).
-5. **Auto-critique** : une seconde passe LLM note la lettre sur sa spécificité et la qualité des preuves citées ; en dessous d'un seuil, la lettre est régénérée avec un retour ciblé sur ce qui manquait.
-6. **Restitution** : un tableau de bord Streamlit présente les offres qualifiées, leur score de correspondance, et la lettre générée — prête à copier.
-7. **Automatisation complète** : le pipeline tourne plusieurs fois par jour via un cron GitHub Actions, sans intervention manuelle.
+3. **Matching** : un LLM extrait les besoins de l'offre, puis cherche pour chacun une preuve dans le dossier du candidat et retient au maximum deux projets. Le score sur 100 est calculé en Python à partir de ces correspondances, pas par le LLM.
+4. **Rédaction** : génération d'une lettre de 350 à 500 mots à partir des éléments retenus.
+5. **Contrôle** : règles Python, vérification des faits par un second modèle, critique de style. Une lettre refusée est réécrite une fois ; si les faits ou la forme restent incorrects, elle est rejetée.
+6. **Restitution** : un tableau de bord Streamlit présente les offres qualifiées, leur score de correspondance, et la lettre générée, à relire avant envoi.
+7. **Automatisation complète** : le pipeline tourne deux fois par jour via un cron GitHub Actions, sans intervention manuelle.
 
 ---
 
@@ -47,19 +49,23 @@ MatchCraft AI automatise cette chaîne de bout en bout : veille multi-sources, f
 ```
 MatchCraft-AI/
 ├── .github/workflows/
-│   └── agent_cron.yml          # Automatisation (cron GitHub Actions)
+│   ├── agent_cron.yml          # Automatisation (cron GitHub Actions)
+│   └── tests.yml               # Tests à chaque push et pull request
 ├── data/
-│   ├── cv.pdf                  # CV du candidat (à fournir)
+│   ├── cv.pdf                  # CV du candidat (facultatif, ignoré par git)
 │   ├── portfolio.html          # Portfolio du candidat (à fournir)
 │   ├── historique.json         # Offres qualifiées (généré)
+│   ├── etat.json               # Date de la dernière lettre produite (généré)
 │   └── offres_rejetees.json    # Offres déjà évaluées et écartées (généré)
 ├── src/
-│   ├── agent.py                 # Matching + rédaction + auto-critique (LLM)
-│   ├── scraper.py               # Collecte JobSpy (LinkedIn/Indeed/Google/Glassdoor) + Welcome to the Jungle
+│   ├── agent.py                 # Matching + rédaction + vérification (LLM)
+│   ├── controles.py             # Contrôles déterministes des lettres (sans LLM)
+│   ├── scraper.py               # Collecte JobSpy (LinkedIn, Indeed)
 │   ├── company_scraper.py       # Collecte directe sur les portails carrière de grands groupes
 │   ├── parser.py                # Lecture du CV (PDF) et du portfolio (HTML)
-│   ├── github_parser.py         # Lecture des repos publics GitHub (README inclus)
+│   ├── github_parser.py         # Lecture des repos publics GitHub (nom, langage, description)
 │   └── historique.py            # Gestion et purge de l'historique des offres
+├── tests/                       # Tests unitaires (LLM simulé, aucun appel réseau)
 ├── app.py                       # Tableau de bord Streamlit
 ├── main.py                      # Point d'entrée du pipeline complet
 └── requirements.txt
@@ -70,35 +76,32 @@ MatchCraft-AI/
 Un point de vocabulaire volontairement précis : ce pipeline **n'est pas un agent autonome**. C'est une séquence fixe d'appels LLM orchestrée par du code Python déterministe — le modèle ne décide jamais lui-même d'appeler un outil ou de changer d'approche, c'est le code qui contrôle chaque étape :
 
 ```
-Offre + Dossier candidat
-        │
-        ▼
-┌───────────────────┐
-│  1. Matching       │  Identifie l'enjeu métier de l'offre, sélectionne
-│                    │  les 2 projets les plus pertinents du candidat
-└───────────────────┘
-        │
-        ▼
-┌───────────────────┐
-│  2. Rédaction      │  Génère la lettre complète, preuves techniques
-│                    │  chiffrées, vocabulaire métier de l'offre
-└───────────────────┘
-        │
-        ▼
-┌───────────────────┐
-│  3. Auto-critique  │  Note /10 : absence de formules creuses,
-│                    │  adaptation réelle à l'offre
-└───────────────────┘
-        │
-   score < seuil ?
-    │         │
-   oui        non
-    │         │
-    ▼         ▼
-Régénération   Lettre finale
-avec retour
-ciblé
+Offre ──► 1. Analyse de l'offre ──► 2. Matching avec le dossier ──► Score /100 (Python)
+                                                                        │
+              ┌─────────────────────────────────────────────────────────┘
+              ▼
+        3. Rédaction ──► 4. Contrôles Python + vérification des faits ──► 5. Critique
+              ▲                                                              │
+              └────────────── une seule réécriture si problème ◄─────────────┤
+                                                                             ▼
+                                                       Lettre retenue, ou rejetée si les
+                                                       faits ou la forme restent incorrects
 ```
+
+---
+
+## Contrôle qualité
+
+En décembre 2026, un audit des 156 lettres validées depuis fin octobre a montré que l'ancien contrôle laissait passer des erreurs :
+
+| Constat | Cause | Correction |
+|---|---|---|
+| 32 lettres sur 156 citent des repères internes (« besoin 0 », « missions 13-16 ») | Les identifiants étaient transmis au rédacteur ; le filtre cherchait `besoin_id` | Les identifiants ne sont plus transmis ; une règle Python détecte toutes ces formes |
+| Des faits inexacts validés (763 fragments devenus « 7 000 ») | Le vérificateur comparait la lettre à un résumé produit par un LLM | Il compare au dossier d'origine ; les chiffres sans source sont détectés en Python |
+| Fin du CV jamais lue (formation, langues) | Espaces parasites du PDF, puis coupe à 5 000 caractères | Espaces réduits avant la coupe |
+| Six semaines sans aucune lettre, exécutions « au vert » | Modèle retiré par le fournisseur, erreurs non remontées | Exécution en échec après plus de 4 jours sans lettre |
+
+**Ce que ces contrôles ne garantissent pas :** le rattachement d'une technologie au bon projet, ou d'un chiffre au bon objet, repose encore sur un LLM. L'effet des corrections sur les faits inventés reste à mesurer sur de nouvelles lettres.
 
 ---
 
@@ -106,7 +109,7 @@ ciblé
 
 - **Langage** : Python 3.10
 - **LLM** : [Groq](https://console.groq.com) (inférence rapide, tier gratuit exploitable) — vérifier la disponibilité des modèles au moment du déploiement, Groq déprécie régulièrement certains modèles avec un délai de préavis court
-- **Collecte** : [JobSpy](https://github.com/speedyapply/JobSpy) (LinkedIn, Indeed, Google, Glassdoor), API interne Welcome to the Jungle, endpoints carrière publics de grands groupes
+- **Collecte** : [JobSpy](https://github.com/speedyapply/JobSpy) (LinkedIn, Indeed), portail carrière BNP Paribas
 - **Traitement** : Pandas, BeautifulSoup, pypdf
 - **Interface** : Streamlit
 - **Automatisation** : GitHub Actions (cron)
@@ -146,15 +149,16 @@ GITHUB_TOKEN=ton_token_ici
 ### 3. Documents du candidat
 
 Placer dans `data/` :
-- `cv.pdf` — CV au format PDF texte (pas une image scannée)
-- `portfolio.html` — export HTML du portfolio
+- `portfolio.html` — export HTML du portfolio : source principale. Les blocs listés dans `BLOCS_IGNORES` (`src/parser.py`) ne sont pas transmis au LLM ; à adapter à votre page
+- `cv.pdf` — facultatif, PDF texte (pas une image scannée). Il est ignoré par git : il sert en local, pas dans les exécutions GitHub Actions
 
-### 4. Profil GitHub
+### 4. Identité
 
-Dans `main.py`, remplacer le nom d'utilisateur par le tien :
+Dans `main.py`, remplacer le nom d'utilisateur GitHub par le tien :
 ```python
-github_texte = lire_profil_github("ton-username-github")
+GITHUB_USERNAME = "ton-username-github"
 ```
+Le nom placé en signature se règle avec la variable d'environnement `NOM_CANDIDAT` (à ajouter aussi au workflow pour les exécutions automatiques).
 
 ### 5. Cibles de recherche
 
@@ -180,7 +184,7 @@ streamlit run app.py
 
 ## Automatisation
 
-Le workflow `.github/workflows/agent_cron.yml` exécute `main.py` plusieurs fois par jour et commit les résultats.
+Le workflow `.github/workflows/agent_cron.yml` exécute `main.py` deux fois par jour (7h30 et 15h30 UTC) et commit les résultats.
 
 Pour l'activer sur un fork :
 1. **Settings → Secrets and variables → Actions** : ajouter `GROQ_API_KEY` (le secret `GITHUB_TOKEN` est fourni automatiquement par GitHub Actions, rien à configurer manuellement).
@@ -189,14 +193,28 @@ Pour l'activer sur un fork :
 
 ---
 
+## Tests
+
+```bash
+pip install pytest
+python -m pytest -q
+```
+
+Les tests simulent le LLM : aucune clé API ni connexion n'est nécessaire.
+
+---
+
 ## Sources de données
 
 **Actives** :
-- JobSpy — LinkedIn, Indeed, Google, Glassdoor
+- JobSpy — LinkedIn, Indeed
 - BNP Paribas (portail carrière, endpoint direct)
 
-**En pause** (code conservé, diagnostic déjà posé, désactivées du pipeline actif après échec constaté) :
+**Retirées** :
+- Google Jobs — aucun résultat renvoyé
 - Welcome to the Jungle — réponses HTTP 202 systématiques (probable protection anti-bot)
+
+**En pause** (code conservé, désactivées après échec constaté) :
 - Airbus — échec de résolution DNS de l'ancien endpoint
 - Thales — payload Workday obsolète (400)
 - Société Générale — endpoint changé (404)
@@ -207,8 +225,11 @@ Pour l'activer sur un fork :
 
 ## Limites connues
 
-- Plusieurs sources utilisent des endpoints internes non documentés officiellement (Welcome to the Jungle, portails carrière des grands groupes) : ils peuvent changer sans préavis et casser la collecte pour cette source spécifiquement.
-- LinkedIn, Indeed et Glassdoor limitent activement le scraping automatisé ; des recherches trop fréquentes peuvent être temporairement bloquées, en particulier depuis une IP cloud partagée (ex : runners GitHub Actions).
+- **Données publiques** : sur un dépôt public, le portfolio et les lettres générées (`data/`) sont visibles par tous, y compris dans l'historique git. Pour un usage personnel, préférer un dépôt privé.
+- **Quota Groq gratuit** : 8 nouvelles offres au maximum par exécution.
+
+- Plusieurs sources utilisent des endpoints internes non documentés officiellement (portails carrière des grands groupes) : ils peuvent changer sans préavis et casser la collecte pour cette source spécifiquement.
+- LinkedIn et Indeed limitent activement le scraping automatisé ; des recherches trop fréquentes peuvent être temporairement bloquées, en particulier depuis une IP cloud partagée (ex : runners GitHub Actions).
 - Le nom d'utilisateur GitHub et les chemins CV/portfolio sont actuellement en dur dans `main.py` — les sortir dans un fichier de configuration est une amélioration prévue.
 - L'extraction de texte PDF ne fonctionne que sur un CV en PDF texte, pas une image scannée.
 - Ce pipeline **n'est pas un système agentique** au sens strict (voir [Architecture](#architecture)) — le vocabulaire est choisi pour rester exact.

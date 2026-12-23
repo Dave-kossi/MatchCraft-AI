@@ -11,7 +11,9 @@ from src.company_scraper import MOTS_CLES_PAR_DEFAUT, collecter_offres_grands_gr
 from src.github_parser import lire_profil_github
 from src.historique import (
     JOURS_RETENTION_MAX,
+    JOURS_SANS_LETTRE_MAX,
     charger_historique,
+    jours_sans_lettre,
     purger_historique,
     sauvegarder_historique,
 )
@@ -27,7 +29,7 @@ SEUIL_SCORE_MIN = 70
 # On plafonne donc le nombre de NOUVELLES offres analysées par passage (2 passages/jour).
 MAX_OFFRES_PAR_RUN = 8
 
-CHEMIN_CV = "data/CV_Data_Sc&IA.pdf"
+CHEMIN_CV = "data/cv.pdf"  # facultatif, ignoré par git (données personnelles)
 CHEMIN_PORTFOLIO = "data/portfolio.html"
 CHEMIN_REJETS = "data/offres_rejetees.json"
 
@@ -118,6 +120,18 @@ def tout_rassembler() -> pd.DataFrame:
     return pd.DataFrame(offres_filtrees)
 
 
+def alerter_si_production_arretee(nb_nouvelles: int):
+    """
+    Met le run en ROUGE si aucune lettre n'est sortie depuis trop longtemps, quelle
+    qu'en soit la cause (modèle retiré, sources bloquées, filtre trop strict...).
+    Surveiller les erreurs ne suffit pas : en 2026, le pipeline a tourné six
+    semaines « au vert » sans rien produire.
+    """
+    jours = jours_sans_lettre(nb_nouvelles)
+    if jours > JOURS_SANS_LETTRE_MAX:
+        raise SystemExit(f"❌ Aucune lettre produite depuis {jours} jours — voir les logs.")
+
+
 # ==========================================
 # WORKFLOW PRINCIPAL DU MATCHCRAFT AGENT
 # ==========================================
@@ -125,10 +139,10 @@ def execution_job():
     print(f"\n🚀 [MatchCraft AI] Démarrage de l'agent pour {GITHUB_USERNAME}...")
 
     cv_texte = lire_cv_pdf(CHEMIN_CV) if os.path.exists(CHEMIN_CV) else ""
-    if len(cv_texte.strip()) < 200:
-        # Sans CV exploitable, le matching et le fact-check sont faussés : on arrête.
-        raise SystemExit(f"❌ CV introuvable ou vide ({CHEMIN_CV}) — arrêt de l'agent.")
     portfolio_texte = lire_portfolio_html(CHEMIN_PORTFOLIO) if os.path.exists(CHEMIN_PORTFOLIO) else ""
+    if len(cv_texte.strip()) + len(portfolio_texte.strip()) < 200:
+        # Sans dossier exploitable, le matching et le fact-check sont faussés : on arrête.
+        raise SystemExit("❌ Ni CV ni portfolio exploitable dans data/ — arrêt de l'agent.")
     github_texte = lire_profil_github(GITHUB_USERNAME)
 
     # Purge initiale de la base locale
@@ -142,12 +156,14 @@ def execution_job():
         print("❌ Aucune nouvelle opportunité qualifiée lors de ce scan.")
         sauvegarder_historique(historique)
         print("🏁 [MatchCraft AI] Fin du cycle.")
+        alerter_si_production_arretee(0)
         return
 
     print(f"⚡ {len(offres)} offres prêtes pour évaluation agentique...\n")
 
     nb_echecs_techniques = 0
     nb_analysees_total = 0
+    nb_nouvelles = 0
 
     for _, row in offres.iterrows():
         job_id = str(row.get("job_url", "")).strip()
@@ -217,6 +233,7 @@ def execution_job():
             }
             historique.append(resultat)
             ids_connus.add(job_id)
+            nb_nouvelles += 1
             print(f"   └─  QUALIFIÉE ! (Score MatchCraft : {score}%)")
         else:
             # Ici, analyse est soit None (rejet qualité explicite : hallucination
@@ -239,6 +256,7 @@ def execution_job():
     # Run en ROUGE si le LLM est en panne (ex. modèle retiré) : plus de panne silencieuse.
     if nb_analysees_total and nb_echecs_techniques == nb_analysees_total:
         raise SystemExit("❌ Tous les appels LLM ont échoué (modèle retiré, clé invalide ou quota) — voir les logs.")
+    alerter_si_production_arretee(nb_nouvelles)
 
 
 if __name__ == "__main__":

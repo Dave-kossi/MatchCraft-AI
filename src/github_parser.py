@@ -1,3 +1,5 @@
+import os
+
 import requests
 
 def lire_profil_github(username: str) -> str:
@@ -6,6 +8,8 @@ def lire_profil_github(username: str) -> str:
     """
     url = f"https://api.github.com/users/{username}/repos?sort=updated&per_page=10"
     headers = {"User-Agent": "Mozilla/5.0"}
+    if os.getenv("GITHUB_TOKEN"):
+        headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
     
     try:
         response = requests.get(url, headers=headers, timeout=5)   

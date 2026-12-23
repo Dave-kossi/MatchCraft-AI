@@ -14,6 +14,14 @@ def lire_cv_pdf(chemin_pdf: str) -> str:
     return texte
 
 
+# Blocs du portfolio sans fait utile au matching : figures, détails de méthode,
+# démos, liens et coordonnées. Les écarter permet de transmettre TOUS les projets, la formation et
+# les langues au LLM, sans lui envoyer le téléphone ni l'e-mail.
+BLOCS_IGNORES = (
+    "#accueil, #contact, details.more, figure, .simc, .pl2"
+)
+
+
 def lire_portfolio_html(chemin_html: str) -> str:
     """Extrait et nettoie le texte du Portfolio HTML."""
     if not os.path.exists(chemin_html):
@@ -22,6 +30,8 @@ def lire_portfolio_html(chemin_html: str) -> str:
         soup = BeautifulSoup(f.read(), "html.parser")
 
     for element in soup(["script", "style", "nav", "footer"]):
+        element.decompose()
+    for element in soup.select(BLOCS_IGNORES):
         element.decompose()
 
     return soup.get_text(separator=" ", strip=True)
