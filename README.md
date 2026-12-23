@@ -210,17 +210,7 @@ Les tests simulent le LLM : aucune clé API ni connexion n'est nécessaire.
 - JobSpy — LinkedIn, Indeed
 - BNP Paribas (portail carrière, endpoint direct)
 
-**Retirées** :
-- Google Jobs — aucun résultat renvoyé
-- Welcome to the Jungle — réponses HTTP 202 systématiques (probable protection anti-bot)
-
-**En pause** (code conservé, désactivées après échec constaté) :
-- Airbus — échec de résolution DNS de l'ancien endpoint
-- Thales — payload Workday obsolète (400)
-- Société Générale — endpoint changé (404)
-
-**Backlog à compléter** (`src/company_scraper.py` → `SOURCES_A_INTEGRER`) : une vingtaine d'entreprises réparties en Banque (Crédit Agricole, BPCE/Natixis, Crédit Mutuel, La Banque Postale), Assurance (AXA, Allianz France, Generali France, Covéa, MAIF, Groupama), Énergie (TotalEnergies, ENGIE, EDF/Enedis, Veolia, Suez) et Industrie (Renault, Safran, Dassault Systèmes, Alstom, Saint-Gobain, Schneider Electric, Michelin, Air Liquide). Chaque entrée liste l'URL du portail carrière ; l'ajout d'une source active nécessite d'identifier son endpoint JSON interne (F12 → onglet Réseau → Fetch/XHR) et d'écrire une fonction `_requete_xxx()` sur le modèle de celle de BNP Paribas. C'est la contribution la plus utile et la plus accessible pour un premier pull request.
-
+**Backlog à compléter** (`src/company_scraper.py` → `SOURCES_A_INTEGRER`) : une vingtaine d'entreprises réparties en Banque (Crédit Agricole, BPCE/Natixis, Crédit Mutuel, La Banque Postale), Assurance (AXA, Allianz France, Generali France, Covéa, MAIF, Groupama), Énergie (TotalEnergies, ENGIE, EDF/Enedis, Veolia, Suez) et Industrie (Renault, Safran, Dassault Systèmes, Alstom, Saint-Gobain, Schneider Electric, Michelin, Air Liquide). Chaque entrée liste l'URL du portail carrière ; l'ajout d'une source active nécessite d'identifier son endpoint JSON interne (F12
 ---
 
 ## Limites connues
