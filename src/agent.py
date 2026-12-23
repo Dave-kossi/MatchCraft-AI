@@ -457,7 +457,7 @@ def _construire_evidence_pack(analyse_offre: Dict[str, Any], matching: Dict[str,
         "projets_selectionnes": projets,
         "facteur_differenciant": matching.get("facteur_differenciant", ""),
         "points_forts": matching.get("points_forts", []),
-        "gaps": matching.get("gaps", []),
+        "competences_NON_possedees": matching.get("gaps", []),
         "competences_transferables": matching.get("competences_transferables", []),
     }
 
@@ -479,7 +479,7 @@ RÉVISION OBLIGATOIRE
 La précédente lettre a été critiquée pour :
 {retour_critique}
 
-Corrige précisément ces problèmes. Ne crée aucune nouvelle information.
+Supprime chaque affirmation signalée au lieu de la reformuler. Ne crée aucune nouvelle information.
 """
 
     system_prompt = f"""
@@ -506,11 +506,14 @@ RÈGLES ABSOLUES
 2. N'invente aucune technologie.
 3. N'invente aucune métrique.
 4. N'invente aucune responsabilité exercée par le candidat.
-5. Utilise uniquement les projets présents dans "projets_selectionnes".
+5. Utilise uniquement les projets présents dans "projets_selectionnes", et
+   n'associe à un projet que les technologies listées pour ce projet.
 6. Si une compétence demandée n'a pas de preuve directe, utilise uniquement
    une compétence transférable réellement présente dans "competences_transferables".
 7. Ne prétends jamais que le candidat maîtrise une technologie simplement
    parce qu'elle est demandée dans l'offre.
+   Les éléments de "competences_NON_possedees" n'ont jamais été pratiqués : ne
+   les attribue jamais au candidat. Le plus sûr est de ne pas en parler.
 8. Ne dis jamais "je suis le candidat idéal".
 9. Évite : "je suis convaincu que", "passionné depuis toujours", "dynamique
    et motivé", "atout pour votre équipe", "excellent candidat", "correspond parfaitement".
